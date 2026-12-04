@@ -82,6 +82,14 @@ public class MainActivity extends Activity {
     private ThemePrefs.ThemeStyle theme;
     private Mode mode = Mode.PHOTOS;
     private Album openedAlbum;
+    private MediaWatcher mediaWatcher;
+    private AppUpdater appUpdater;
+
+    private AppUpdater updater() {
+        if (appUpdater == null) appUpdater = new AppUpdater(this);
+        return appUpdater;
+    }
+    private boolean mediaChangedWhileAway, started;
     private boolean vaultOperationRunning;
     private boolean reopenVaultAfterMove;
     private boolean legacyMigrationPromptShown;
@@ -92,6 +100,7 @@ public class MainActivity extends Activity {
         if (!AppIntegrity.verifyOrClose(this)) return;
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(true);
         buildUi();
+        contentHost.postDelayed(() -> { if (!isFinishing()) updater().checkDaily(); }, 3000);
         if (hasImageAccess()) {
             // Android 13 only: photos allowed but videos not yet. On Android 14+ asking again while the user
             // gave "selected photos" access opens the picker every launch (and an empty pick hides everything).
@@ -982,6 +991,14 @@ public class MainActivity extends Activity {
         card.addView(label);
         card.addView(signature);
         card.addView(version);
+        TextView update = message("⟳  تحقق من التحديثات", 15);
+        update.setGravity(Gravity.CENTER);
+        update.setTextColor(Color.WHITE);
+        update.setBackground(Ui.rounded(Ui.withAlpha(theme.primary, 150), 18, this));
+        update.setOnClickListener(v -> updater().check(true));
+        LinearLayout.LayoutParams up = new LinearLayout.LayoutParams(-2, -2);
+        up.topMargin = Ui.dp(this, 10);
+        card.addView(update, up);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.setMargins(0, 0, 0, Ui.dp(this, 12));
         card.setLayoutParams(params);
@@ -1810,7 +1827,51 @@ public class MainActivity extends Activity {
         if (!albums.isEmpty() && mode == Mode.FAVORITES) showFavorites();
     }
 
+    @Override protected void onStart() {
+        super.onStart();
+        started = true;
+        if (mediaWatcher == null) mediaWatcher = new MediaWatcher(this, this::onMediaChanged);
+        mediaWatcher.start();
+        if (mediaChangedWhileAway) { mediaChangedWhileAway = false; onMediaChanged(); }
+    }
+
+    /** Photos or videos were added or deleted by another app: update the gallery in place. */
+    private void onMediaChanged() {
+        if (!started) { mediaChangedWhileAway = true; return; }
+        if (albums.isEmpty() || selectionBar.getVisibility() == View.VISIBLE) return;
+        if (mode != Mode.PHOTOS && mode != Mode.VIDEOS && mode != Mode.ALBUMS && mode != Mode.ALBUM && mode != Mode.FAVORITES) {
+            refreshAlbumsSilently();
+            return;
+        }
+        Mode was = mode;
+        String albumId = openedAlbum == null ? null : openedAlbum.id;
+        executor.execute(() -> {
+            List<Album> loaded = GalleryRepository.loadAlbums(this);
+            runOnUiThread(() -> {
+                if (isFinishing() || mode != was || selectionBar.getVisibility() == View.VISIBLE) return;
+                int first = -1;
+                View shown = contentHost.getChildCount() > 0 ? contentHost.getChildAt(0) : null;
+                if (shown instanceof GridView) first = ((GridView) shown).getFirstVisiblePosition();
+                albums.clear();
+                albums.addAll(loaded);
+                switch (was) {
+                    case PHOTOS: showAllPhotos(); break;
+                    case VIDEOS: showAllVideos(); break;
+                    case ALBUMS: showAlbums(); break;
+                    case FAVORITES: showFavorites(); break;
+                    default:
+                        Album match = null;
+                        for (Album a : albums) if (a.id.equals(albumId)) match = a;
+                        if (match != null) showAlbum(match); else showAlbums();
+                }
+                View now = contentHost.getChildCount() > 0 ? contentHost.getChildAt(0) : null;
+                if (first > 0 && now instanceof GridView) ((GridView) now).setSelection(first);
+            });
+        });
+    }
+
     @Override protected void onStop() {
+        started = false;
         if (mode == Mode.VAULT) vaultBackgroundAt = SystemClock.elapsedRealtime();
         super.onStop();
     }
@@ -1823,6 +1884,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         super.onDestroy();
+        if (mediaWatcher != null) mediaWatcher.stop();
+        if (appUpdater != null) appUpdater.close();
         executor.shutdownNow();
     }
 

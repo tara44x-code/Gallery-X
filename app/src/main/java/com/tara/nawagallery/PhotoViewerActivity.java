@@ -639,6 +639,44 @@ public class PhotoViewerActivity extends Activity {
         if (current == null) finish(); else showCurrent(0);
     }
 
+    private MediaWatcher mediaWatcher;
+
+    @Override protected void onStart() {
+        super.onStart();
+        if (mediaWatcher == null) mediaWatcher = new MediaWatcher(this, this::onMediaChanged);
+        mediaWatcher.start();
+        onMediaChanged(); // something may have been deleted while we were in another app
+    }
+
+    @Override protected void onStop() {
+        if (mediaWatcher != null) mediaWatcher.stop();
+        super.onStop();
+    }
+
+    /** Photos deleted from a file manager disappear from the viewer straight away. */
+    private void onMediaChanged() {
+        if (current == null || !MediaWatcher.isMediaStoreUri(current.uri)) return;
+        executor.execute(() -> {
+            java.util.Set<String> existing = MediaWatcher.existingUris(this);
+            if (existing == null) return;
+            runOnUiThread(() -> {
+                if (isFinishing() || current == null) return;
+                boolean gone;
+                if (ViewerSession.isEmpty()) gone = !existing.contains(current.uri.toString());
+                else {
+                    gone = ViewerSession.retainExisting(existing);
+                    positionLabel.setText(getString(R.string.photo_position, ViewerSession.index() + 1, ViewerSession.size()));
+                }
+                setResult(RESULT_OK);
+                if (!gone) return;
+                Toast.makeText(this, "هاي الصورة انحذفت من برّا التطبيق", Toast.LENGTH_SHORT).show();
+                current = ViewerSession.isEmpty() ? null : ViewerSession.current();
+                if (current == null || !existing.contains(current.uri.toString()) && MediaWatcher.isMediaStoreUri(current.uri)) finish();
+                else showCurrent(0);
+            });
+        });
+    }
+
     @Override protected void onResume() {
         super.onResume();
         // The vault locked itself while the app was in the background: never keep showing its files.

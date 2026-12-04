@@ -42,6 +42,23 @@ public final class ViewerSession {
         if (index >= ITEMS.size()) index = Math.max(0, ITEMS.size() - 1);
     }
 
+    /** Drops items deleted by another app; returns true if the item on screen was one of them. */
+    public static synchronized boolean retainExisting(java.util.Set<String> existing) {
+        if (ITEMS.isEmpty()) return false;
+        MediaItem shown = ITEMS.get(index);
+        int before = index;
+        for (int i = ITEMS.size() - 1; i >= 0; i--) {
+            MediaItem item = ITEMS.get(i);
+            if (MediaWatcher.isMediaStoreUri(item.uri) && !existing.contains(item.uri.toString())) {
+                ITEMS.remove(i);
+                if (i < before) index--;
+            }
+        }
+        boolean currentGone = !ITEMS.contains(shown);
+        index = Math.max(0, Math.min(index, ITEMS.size() - 1));
+        return currentGone;
+    }
+
     public static synchronized void clear() {
         ITEMS.clear();
         index = 0;

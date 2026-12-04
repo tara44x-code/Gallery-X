@@ -15,3 +15,4 @@
 -keep class com.tara.nawagallery.MusicPlayerActivity { public <init>(); }
 -keep class com.tara.nawagallery.MusicWidget { public <init>(); }
 -keep class com.tara.nawagallery.TextEditorActivity { public <init>(); }
+-keep class com.tara.nawagallery.AppUpdater$InstallResultReceiver { *; }
