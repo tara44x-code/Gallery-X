@@ -68,6 +68,25 @@ final class MediaWatcher {
         }
     }
 
+    /**
+     * Files deleted directly from storage (most file managers) stay listed in Android's media index
+     * until it rescans. We remember them here so they are hidden at once, and ask for a rescan.
+     */
+    static final Set<String> MISSING = java.util.Collections.synchronizedSet(new HashSet<>());
+
+    /** True when the item has a real file path and that file is gone. */
+    static boolean fileGone(MediaItem item) {
+        return item != null && item.filePath != null && !item.filePath.isEmpty() && !new java.io.File(item.filePath).exists();
+    }
+
+    /** Marks the items as gone and asks Android to drop them from its media index. */
+    static void forget(Context context, java.util.List<MediaItem> gone) {
+        if (gone.isEmpty()) return;
+        String[] paths = new String[gone.size()];
+        for (int i = 0; i < gone.size(); i++) { MISSING.add(gone.get(i).uri.toString()); paths[i] = gone.get(i).filePath; }
+        try { android.media.MediaScannerConnection.scanFile(context.getApplicationContext(), paths, null, null); } catch (Exception ignored) { }
+    }
+
     /** True for a normal gallery item that this watcher can check (not the vault, not a file shared by another app). */
     static boolean isMediaStoreUri(Uri uri) {
         return uri != null && "media".equals(uri.getAuthority());

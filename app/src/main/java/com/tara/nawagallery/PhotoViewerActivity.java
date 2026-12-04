@@ -259,6 +259,14 @@ public class PhotoViewerActivity extends Activity {
                 if (result != null) {
                     image.setImageDrawable(result);
                     if (result instanceof Animatable) ((Animatable) result).start();
+                } else if (MediaWatcher.fileGone(current)) {
+                    // deleted from a file manager: drop it and move on
+                    MediaWatcher.forget(this, java.util.Collections.singletonList(current));
+                    setResult(RESULT_OK);
+                    Toast.makeText(this, "هاي الصورة انحذفت من برّا التطبيق", Toast.LENGTH_SHORT).show();
+                    ViewerSession.removeCurrent();
+                    current = ViewerSession.current();
+                    if (current == null) finish(); else showCurrent(0);
                 } else Toast.makeText(this, "تعذر فتح هذه الصورة", Toast.LENGTH_SHORT).show();
             });
         });
@@ -667,11 +675,16 @@ public class PhotoViewerActivity extends Activity {
                     gone = ViewerSession.retainExisting(existing);
                     positionLabel.setText(getString(R.string.photo_position, ViewerSession.index() + 1, ViewerSession.size()));
                 }
+                if (!gone && MediaWatcher.fileGone(current)) {
+                    MediaWatcher.forget(this, java.util.Collections.singletonList(current));
+                    ViewerSession.removeCurrent();
+                    gone = true;
+                }
                 setResult(RESULT_OK);
                 if (!gone) return;
                 Toast.makeText(this, "هاي الصورة انحذفت من برّا التطبيق", Toast.LENGTH_SHORT).show();
                 current = ViewerSession.isEmpty() ? null : ViewerSession.current();
-                if (current == null || !existing.contains(current.uri.toString()) && MediaWatcher.isMediaStoreUri(current.uri)) finish();
+                if (current == null) finish();
                 else showCurrent(0);
             });
         });

@@ -63,7 +63,12 @@ public class VideoPlayerActivity extends Activity {
         audio=(AudioManager)getSystemService(Context.AUDIO_SERVICE); subtitleLanguage=SubtitlePrefs.language(this); buildUi(); setupGestures();
         video.setVideoURI(uri); video.setOnPreparedListener(this::prepared);
         video.setOnCompletionListener(p->{if(repeatVideo){video.seekTo(0);video.start();}else{clearPosition();showControls(true);play.setText("▶");}});
-        video.setOnErrorListener((p,w,e)->{loading.setVisibility(View.GONE);Toast.makeText(this,"تعذر تشغيل هذا الفيديو",Toast.LENGTH_LONG).show();return true;});
+        video.setOnErrorListener((p,w,e)->{loading.setVisibility(View.GONE);
+            if(videoPath!=null&&!videoPath.isEmpty()&&!new java.io.File(videoPath).exists()){
+                MediaWatcher.MISSING.add(uri.toString());
+                try{android.media.MediaScannerConnection.scanFile(getApplicationContext(),new String[]{videoPath},null,null);}catch(Exception ignored){}
+                Toast.makeText(this,"هذا الفيديو انحذف من برّا التطبيق",Toast.LENGTH_LONG).show();setResult(RESULT_OK);finish();return true;}
+            Toast.makeText(this,"تعذر تشغيل هذا الفيديو",Toast.LENGTH_LONG).show();return true;});
         video.requestFocus(); handler.post(ticker); handler.post(subtitleTicker); immersive(); autoLoadSubtitle();
     }
 

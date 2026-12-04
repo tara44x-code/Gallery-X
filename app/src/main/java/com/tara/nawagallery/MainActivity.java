@@ -342,11 +342,12 @@ public class MainActivity extends Activity {
         loading.addView(progress, new FrameLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 56), Gravity.CENTER));
         replaceContent(loading);
         executor.execute(() -> {
-            List<Album> loaded = GalleryRepository.loadAlbums(this);
+            List<Album> loaded = withoutMissing(GalleryRepository.loadAlbums(this));
             runOnUiThread(() -> {
                 albums.clear();
                 albums.addAll(loaded);
                 if (reopenVault) showVaultUnlocked(); else showAllPhotos();
+                pruneMissing();
             });
         });
     }
@@ -1094,7 +1095,7 @@ public class MainActivity extends Activity {
 
     private void refreshAlbumsSilently() {
         executor.execute(() -> {
-            List<Album> loaded = GalleryRepository.loadAlbums(this);
+            List<Album> loaded = withoutMissing(GalleryRepository.loadAlbums(this));
             runOnUiThread(() -> {
                 albums.clear();
                 albums.addAll(loaded);
@@ -1833,6 +1834,7 @@ public class MainActivity extends Activity {
         if (mediaWatcher == null) mediaWatcher = new MediaWatcher(this, this::onMediaChanged);
         mediaWatcher.start();
         if (mediaChangedWhileAway) { mediaChangedWhileAway = false; onMediaChanged(); }
+        else pruneMissing(); // a file manager may have deleted files while we were away
     }
 
     /** Photos or videos were added or deleted by another app: update the gallery in place. */
@@ -1846,26 +1848,65 @@ public class MainActivity extends Activity {
         Mode was = mode;
         String albumId = openedAlbum == null ? null : openedAlbum.id;
         executor.execute(() -> {
-            List<Album> loaded = GalleryRepository.loadAlbums(this);
+            List<Album> loaded = withoutMissing(GalleryRepository.loadAlbums(this));
             runOnUiThread(() -> {
                 if (isFinishing() || mode != was || selectionBar.getVisibility() == View.VISIBLE) return;
-                int first = -1;
-                View shown = contentHost.getChildCount() > 0 ? contentHost.getChildAt(0) : null;
-                if (shown instanceof GridView) first = ((GridView) shown).getFirstVisiblePosition();
-                albums.clear();
-                albums.addAll(loaded);
-                switch (was) {
-                    case PHOTOS: showAllPhotos(); break;
-                    case VIDEOS: showAllVideos(); break;
-                    case ALBUMS: showAlbums(); break;
-                    case FAVORITES: showFavorites(); break;
-                    default:
-                        Album match = null;
-                        for (Album a : albums) if (a.id.equals(albumId)) match = a;
-                        if (match != null) showAlbum(match); else showAlbums();
-                }
-                View now = contentHost.getChildCount() > 0 ? contentHost.getChildAt(0) : null;
-                if (first > 0 && now instanceof GridView) ((GridView) now).setSelection(first);
+                rerender(was, albumId, loaded);
+                pruneMissing();
+            });
+        });
+    }
+
+    /** Replaces the albums and redraws the same screen, keeping the scroll position. */
+    private void rerender(Mode was, String albumId, List<Album> loaded) {
+        int first = -1;
+        View shown = contentHost.getChildCount() > 0 ? contentHost.getChildAt(0) : null;
+        if (shown instanceof GridView) first = ((GridView) shown).getFirstVisiblePosition();
+        albums.clear();
+        albums.addAll(loaded);
+        switch (was) {
+            case PHOTOS: showAllPhotos(); break;
+            case VIDEOS: showAllVideos(); break;
+            case ALBUMS: showAlbums(); break;
+            case FAVORITES: showFavorites(); break;
+            case ALBUM:
+                Album match = null;
+                for (Album a : albums) if (a.id.equals(albumId)) match = a;
+                if (match != null) showAlbum(match); else showAlbums();
+                break;
+            default: return;
+        }
+        View now = contentHost.getChildCount() > 0 ? contentHost.getChildAt(0) : null;
+        if (first > 0 && now instanceof GridView) ((GridView) now).setSelection(first);
+    }
+
+    private static List<Album> withoutMissing(List<Album> source) {
+        if (MediaWatcher.MISSING.isEmpty()) return source;
+        List<Album> result = new ArrayList<>();
+        for (Album album : source) {
+            Album copy = new Album(album.id, album.name);
+            for (MediaItem item : album.items) if (!MediaWatcher.MISSING.contains(item.uri.toString())) copy.items.add(item);
+            if (!copy.items.isEmpty() || "__all__".equals(album.id)) result.add(copy);
+        }
+        return result;
+    }
+
+    private boolean pruning;
+
+    /** Hides photos and videos whose file was deleted by a file manager, and tells Android to forget them. */
+    private void pruneMissing() {
+        if (pruning || albums.isEmpty()) return;
+        pruning = true;
+        List<MediaItem> all = new ArrayList<>(albums.get(0).items);
+        executor.execute(() -> {
+            List<MediaItem> gone = new ArrayList<>();
+            for (MediaItem item : all) if (MediaWatcher.fileGone(item)) gone.add(item);
+            MediaWatcher.forget(this, gone);
+            runOnUiThread(() -> {
+                pruning = false;
+                if (gone.isEmpty() || isFinishing()) return;
+                if (selectionBar.getVisibility() == View.VISIBLE) return;
+                rerender(mode, openedAlbum == null ? null : openedAlbum.id, withoutMissing(new ArrayList<>(albums)));
             });
         });
     }
